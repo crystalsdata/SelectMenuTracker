@@ -8,7 +8,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 </head>
 <body>
-<div style="position:relative;display:inline-block;max-width:420px;width:100%">
+<div class="app-wrap">
 
 <div class="corner-icon-ur"></div>
   <div class="card" id="app"></div>
@@ -34,8 +34,8 @@
   const day = String(d.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 };
-  const getWindow = () => {
-    const now = new Date();
+  // Takes a time (or "right now" if left blank) so every record gets its OWN window
+  const getWindow = (now = new Date()) => {
     const totalMinutes = now.getHours() * 60 + now.getMinutes();
     const roundedMinutes = Math.round(totalMinutes / 30) * 30;
     const h = Math.floor(roundedMinutes / 60) % 24;
@@ -45,7 +45,50 @@
     const minDisplay = m === 0 ? "00" : "30";
     return `${roundedH}:${minDisplay} ${suffix}`;
   };
-  const sessionWindow = getWindow();
+
+  // 2. Exact time of the visit, like "9:59 AM" (exported as Visit_Time).
+  //    The Date column already holds the date. Power BI works out Visit_Window from this.
+  const stamp = (d = new Date()) => {
+    const h = d.getHours();
+    return `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+  };
+
+  // 3. Earlier tries for this same room / unit / date / window (retries are normal)
+  const normRoom = r => String(r).toLowerCase().replace(/[^a-z0-9]/g, "").replace(/^0+/, "");
+  const priorAttempts = (room, unit, win) => records.filter(r =>
+    r.date === today() && r.unit === unit && r.visit_window === win && normRoom(r.room) === normRoom(room));
+
+  // 5. ROOM NAMES ----------------------------------------------------
+  // 2 East has two wings. Which wing a bare number belongs to (taken from your logged data).
+  // If a room is typed as just a number and isn't listed here, it is saved as typed.
+  // To fix or add a room, edit this list, e.g. 12: "B"
+  const EAST_WING = { 1:"C", 2:"C", 4:"C", 14:"C", 16:"C",
+                      11:"B", 13:"B", 17:"B", 18:"B", 20:"B", 24:"B", 26:"B", 28:"B" };
+  const pad2 = n => String(n).padStart(2, "0");
+
+  // Turns whatever you type into ONE standard name per unit, so "1", "01", "a01" and "3a01"
+  // are all the same room:   3 West -> 3A01   2 East -> 2B24 / 2C16   ICU -> 4
+  function cleanRoom(raw, unit) {
+    const s = String(raw).toUpperCase().replace(/[\s\-_.]/g, "");
+    let m;
+    if (unit === "ICU") {
+      const d = s.replace(/^ICU/, "");
+      return /^\d+$/.test(d) ? String(parseInt(d, 10)) : d;
+    }
+    if (unit === "3 West") {
+      if ((m = s.match(/^3?A0*(\d{1,2})$/))) return "3A" + pad2(m[1]);   // A1, 3A01, a01
+      if ((m = s.match(/^3(\d{2})$/))) return "3A" + m[1];                // 301 -> 3A01
+      if ((m = s.match(/^0*(\d{1,2})$/))) return "3A" + pad2(m[1]);       // 1, 01, 31
+      return s;
+    }
+    if (unit === "2 East") {
+      if ((m = s.match(/^2?([BC])0*(\d{1,2})$/))) return "2" + m[1] + pad2(m[2]);   // C1, 2c01, B24
+      if ((m = s.match(/^0*(\d{1,2})$/)) && EAST_WING[parseInt(m[1], 10)])
+        return "2" + EAST_WING[parseInt(m[1], 10)] + pad2(m[1]);                     // 24 -> 2B24
+      return s;
+    }
+    return s;
+  }
 
   const fmt = ms => {
     const s = Math.floor(ms / 1000), m = Math.floor(s / 60);
@@ -103,22 +146,6 @@
 
   const render = html => document.getElementById("app").innerHTML = `<div class="page-title">Visit Tracker</div><div class="page-subtitle"> Select Menu </div>` + html;
 
-  const stats = () => {
-    const seen = records.filter(r => r.available === "Yes");
-    const times = seen.map(r => parseFloat(r.time_min)).filter(t => !isNaN(t));
-    return {
-      seen: seen.length,
-      unseen: records.filter(r => r.available === "No").length,
-      total: records.length,
-      min: times.length ? Math.min(...times).toFixed(2) : "—",
-      max: times.length ? Math.max(...times).toFixed(2) : "—",
-      avg: times.length ? (times.reduce((a,b)=>a+b,0)/times.length).toFixed(2) : "—"
-    };
-  };
-
-  const statBox = (lbl, val) =>
-    `<div class="stat-box"><div class="stat-label">${lbl}</div><div class="stat-val">${val}</div></div>`;
-
   const tableRows = () => records.map((r) =>
     `<tr>
       <td>${r.unit}</td>
@@ -131,10 +158,10 @@
 
   function showUnit() {
     render(`
-      <div class="sub"> ${sessionWindow} · ${today()}</div>
+      <div class="sub"> ${getWindow()} · ${today()}</div>
       <h1>Which unit are you visiting?</h1>
       ${UNITS.map(u => `<button class="btn btn-blue btn-block" onclick="selectUnit('${u}')">${u}</button>`).join("")}
-      ${records.length > 0 ? `<button class="btn btn-green btn-block" onclick="showSummary()" style="margin-top:8px">View Session Summary (${records.length} records)</button>` : ""}
+      ${records.length > 0 ? `<button class="btn btn-green btn-block space-top-sm" onclick="showSummary()">View Session Summary (${records.length} records)</button>` : ""}
     `);
   }
 
@@ -146,23 +173,23 @@
 
   function showRoom() {
     render(`
-      <div class="sub">${currentUnit} · ${sessionWindow}</div>
+      <div class="sub">${currentUnit} · ${getWindow()}</div>
       <h1>What room are you visiting?</h1>
       <input type="text" id="roomInput" placeholder="Room Number" onkeydown="if(event.key==='Enter')submitRoom()" autofocus />
-      <button class="btn btn-blue btn-block" style="margin-top:1rem" onclick="submitRoom()">Next</button>
-      <div class="btn-row" style="margin-top:0.75rem">
+      <button class="btn btn-blue btn-block space-top" onclick="submitRoom()">Next</button>
+      <div class="btn-row space-top-md">
         <button class="btn btn-gray" onclick="showUnit()">Change Unit</button>
         ${records.length > 0 ? `<button class="btn btn-green" onclick="endSession()">End Session</button>` : ""}
       </div>
-      <div style="margin-top:1rem">${unitTimerBars()}</div>
+      <div class="space-top">${unitTimerBars()}</div>
     `);
     document.getElementById("roomInput").focus();
   }
 
   function submitRoom() {
-    const val = document.getElementById("roomInput").value.trim();
-    if (!val) return;
-    currentRoom = val;
+    const typed = document.getElementById("roomInput").value.trim();
+    if (!typed) return;
+    currentRoom = cleanRoom(typed, currentUnit);   // the standard name is what gets saved and shown
     showAvailable();
   }
 
@@ -171,11 +198,12 @@
       <div class="sub">${currentUnit} · Room ${currentRoom}</div>
       <h1>Is the patient available?</h1>
       <div class="btn-row">
-        <button class="btn btn-green" style="font-size:18px;min-width:140px;padding:1rem" onclick="startTimer()">✓ Yes</button>
-        <button class="btn btn-red" style="font-size:18px;min-width:140px;padding:1rem" onclick="markUnavailable()">✗ No</button>
+        <button class="btn btn-green btn-choice" onclick="startTimer()">✓ Yes</button>
+        <button class="btn btn-red btn-choice" onclick="markUnavailable('No')">✗ No</button>
       </div>
-      <button class="btn btn-gray" style="margin-top:1.5rem" onclick="showRoom()">← Back</button>
-      <div style="margin-top:1rem">${unitTimerBars()}</div>
+      <button class="btn btn-block btn-declined space-top" onclick="markUnavailable('Declined')">Patient declined</button>
+      <button class="btn btn-gray space-top-lg" onclick="showRoom()">← Back</button>
+      <div class="space-top">${unitTimerBars()}</div>
     `);
   }
 
@@ -186,9 +214,10 @@
       <div class="sub">${currentUnit} · Room ${currentRoom}</div>
       <h1>Visit in progress</h1>
       <div class="timer" id="timerDisplay">00:00</div>
-      <div class="progress-bar"><div class="progress-fill" id="progressFill" style="width:0%"></div></div>
-      <button class="btn btn-red btn-block" style="padding:1rem;font-size:18px" onclick="stopTimer()">Stop &amp; Save</button>
-      <div style="margin-top:1rem">${unitTimerBars()}</div>
+      <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+      <button class="btn btn-red btn-block btn-large" onclick="stopTimer()">Stop &amp; Save</button>
+      <button class="btn btn-block btn-declined space-top" onclick="declineDuringVisit()">Patient declined</button>
+      <div class="space-top">${unitTimerBars()}</div>
     `);
     timerInterval = setInterval(() => {
       elapsed = Date.now() - startTime;
@@ -203,12 +232,32 @@
   function stopTimer() {
     clearInterval(timerInterval);
     const duration = elapsed;
-    records.push({ date: today(), unit: currentUnit, visit_window: sessionWindow, room: currentRoom, available: "Yes", time_display: fmt(duration), time_min: fmtMin(duration) });
+    const began = new Date(startTime);   // each record gets ITS OWN time
+    const win = getWindow(began);
+    records.push({ date: today(), unit: currentUnit, visit_window: win, visit_time: stamp(began),
+      attempt: priorAttempts(currentRoom, currentUnit, win).length + 1,
+      room: currentRoom, available: "Yes", time_display: fmt(duration), time_min: fmtMin(duration) });
     showSaved();
   }
 
-  function markUnavailable() {
-    records.push({ date: today(), unit: currentUnit, visit_window: sessionWindow, room: currentRoom, available: "No", time_display: "—", time_min: "" });
+  // Patient declined while the visit timer was running: stop the timer, save as "Declined"
+  // (no interaction time). Visit_Time/window use when the visit started.
+  function declineDuringVisit() {
+    clearInterval(timerInterval);
+    const began = new Date(startTime), win = getWindow(began);
+    records.push({ date: today(), unit: currentUnit, visit_window: win, visit_time: stamp(began),
+      attempt: priorAttempts(currentRoom, currentUnit, win).length + 1,
+      room: currentRoom, available: "Declined", time_display: "—", time_min: "" });
+    showSaved();
+  }
+
+  // status is "No" (not available) or "Declined" (available, but chose no menu selections).
+  // It is saved in the Available column.
+  function markUnavailable(status = "No") {
+    const now = new Date(), win = getWindow(now);
+    records.push({ date: today(), unit: currentUnit, visit_window: win, visit_time: stamp(now),
+      attempt: priorAttempts(currentRoom, currentUnit, win).length + 1,
+      room: currentRoom, available: status, time_display: "—", time_min: "" });
     showSaved();
   }
 
@@ -216,20 +265,20 @@
   const last = records[records.length - 1];
   const isAvail = last.available === "Yes";
   render(`
-    <h1>${isAvail ? "Visit recorded!" : "Marked unavailable"}</h1>
+    <h1>${isAvail ? "Visit recorded!" : (last.available === "Declined" ? "Marked declined" : "Marked unavailable")}</h1>
     <div class="sub">Room ${last.room} · ${last.unit}</div>
     ${isAvail ? `<div class="saved-time">${last.time_display}</div>` : ""}
-    <div style="text-align:center;margin-bottom:1rem">
+    <div class="notes-wrap">
       <span class="notes-label">Notes <span class="notes-optional">(optional)</span></span>
       <textarea id="noteInput" class="notes-textarea" placeholder="e.g. patient with provider"></textarea>
     </div>
     <button class="btn btn-blue btn-block" onclick="saveNoteAndContinue()">Next Room →</button>
-    <div style="color:#9d8bc7;font-size:13px;margin-bottom:1rem">Total records this session: ${records.length}</div>
+    <div class="records-count">Total records this session: ${records.length}</div>
     <div class="btn-row">
       <button class="btn btn-gray" onclick="saveNoteAndChangeUnit()">Change Unit</button>
       <button class="btn btn-green" onclick="saveNoteAndEndSession()">End Session</button>
     </div>
-    <div style="margin-top:1rem">${unitTimerBars()}</div>
+    <div class="space-top">${unitTimerBars()}</div>
   `);
 }
 
@@ -259,116 +308,38 @@
   }
 
   function showSummary() {
-    const s = stats();
-    const w3Time = getUnitElapsed("3 West");
-    const icuTime = getUnitElapsed("ICU");
-    const e2Time = getUnitElapsed("2 East");
     render(`
       <h1>Session Summary</h1>
-      <div class="sub">${today()} · ${sessionWindow}</div>
+      <div class="sub">${today()} · ${getWindow()}</div>
 
-      <div class="section-title">🏥 Time Spent Per Unit</div>
-      <div class="stat-row">
-        ${statBox("3 West", fmt(w3Time))}
-        ${statBox("ICU", fmt(icuTime))}
-        ${statBox("2 East", fmt(e2Time))}
-      </div>
-      <div class="stat-row">
-        ${statBox("3 West (min)", w3Time > 0 ? fmtMin(w3Time) : "—")}
-        ${statBox("ICU (min)", icuTime > 0 ? fmtMin(icuTime) : "—")}
-        ${statBox("2 East (min)", e2Time > 0 ? fmtMin(e2Time) : "—")}
-      </div>
-
-      <div class="section-title" style="margin-top:0.5rem">👥 Patient Interactions</div>
-      <div class="stat-row">
-        ${statBox("Seen", s.seen)}
-        ${statBox("Unavailable", s.unseen)}
-        ${statBox("Total", s.total)}
-      </div>
-      <div class="stat-row">
-        ${statBox("Min (min)", s.min)}
-        ${statBox("Max (min)", s.max)}
-        ${statBox("Avg (min)", s.avg)}
-      </div>
-
-      <div class="section-title" style="margin-top:0.5rem">All Records</div>
+      <div class="section-title space-top-xs">All Records</div>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Unit</th><th>Room</th><th>Available</th><th>Time (min)</th></tr></thead>
           <tbody>${tableRows()}</tbody>
         </table>
       </div>
-      <div class="btn-row" style="margin-bottom:1rem">
-        <button class="btn btn-blue" onclick="downloadCSV()">⬇ Download CSV</button>
+      <div class="btn-row space-bottom">
         <button class="btn btn-green" onclick="downloadXLSX()">⬇ Download Excel</button>
       </div>
       <button class="btn btn-gray btn-block" onclick="showRoom()">← Continue Collecting</button>
     `);
   }
 
+  // Export columns (this order matches your master Patient_Log):
+  // Date, Unit, Visit_Time, Room, Available, Interaction_Time_Min, Notes, Reason, Attempt_Number
+  // Reason is left blank on purpose - you fill it in Excel, like before.
+  const PATIENT_HEADERS = ["Date","Unit","Visit_Time","Room","Available","Interaction_Time_Min","Notes","Reason","Attempt_Number"];
+
   function buildPatientRows() {
-    const w3 = parseFloat(fmtMin(getUnitElapsed("3 West"))) || 0;
-    const icu = parseFloat(fmtMin(getUnitElapsed("ICU"))) || 0;
-    const e2 = parseFloat(fmtMin(getUnitElapsed("2 East"))) || 0;
-    const combined = (w3 + icu + e2).toFixed(2);
-    return records.map(r => {
-      const unitTime = r.unit === "3 West" ? w3.toFixed(2) : r.unit === "ICU" ? icu.toFixed(2) : e2.toFixed(2);
-      return [r.date, r.unit, r.visit_window, r.room, r.available, r.time_min, r.notes || ""];
-    });
-  }
-
-  function buildUnitLogRows() {
-    // Group records by date + unit + visit_window
-    const sessionMap = {};
-    records.forEach(r => {
-      const key = `${r.date}||${r.unit}||${r.visit_window}`;
-      if (!sessionMap[key]) {
-        sessionMap[key] = { date: r.date, unit: r.unit, visit_window: r.visit_window, attempted: 0, seen: 0, unavailable: 0 };
-      }
-      sessionMap[key].attempted++;
-      if (r.available === "Yes") sessionMap[key].seen++;
-      else sessionMap[key].unavailable++;
-    });
-    const w3 = parseFloat(fmtMin(getUnitElapsed("3 West"))) || 0;
-    const icu = parseFloat(fmtMin(getUnitElapsed("ICU"))) || 0;
-    const e2 = parseFloat(fmtMin(getUnitElapsed("2 East"))) || 0;
-    return Object.values(sessionMap).map(s => {
-      const unitTime = s.unit === "3 West" ? w3.toFixed(2) : s.unit === "ICU" ? icu.toFixed(2) : e2.toFixed(2);
-      return [s.date, s.unit, s.visit_window, s.attempted, s.seen, s.unavailable, unitTime];
-    });
-  }
-
-  function downloadCSV() {
-    const headers = ["Date","Unit","Visit_Window","Room","Available","Interaction_Time_Min","Notes"];
-    const rows = buildPatientRows();
-    const csv = [headers, ...rows].map(r => r.map(v => `"${v}"`).join(",")).join("\n");
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-    a.download = `Visit_Log_${today()}.csv`;
-    a.click();
+    return records.map(r => [r.date, r.unit, r.visit_time, r.room, r.available, r.time_min, r.notes || "", "", r.attempt]);
   }
 
   function downloadXLSX() {
     const wb = XLSX.utils.book_new();
-
-    // Patient Log sheet
-    const patientData = [
-      ["Date","Unit","Visit_Window","Room","Available","Interaction_Time_Min","Notes"],
-      ...buildPatientRows()
-    ];
-    const patientWS = XLSX.utils.aoa_to_sheet(patientData);
-    patientWS["!cols"] = [14,10,12,8,10,22,30].map(w => ({ wch: w }));
+    const patientWS = XLSX.utils.aoa_to_sheet([PATIENT_HEADERS, ...buildPatientRows()]);
+    patientWS["!cols"] = [14,10,12,8,10,22,30,22,16].map(w => ({ wch: w }));
     XLSX.utils.book_append_sheet(wb, patientWS, "Patient Log");
-
-    // Unit Log sheet
-    const unitData = [
-      ["Date","Unit","Visit_Window","Patients_Attempted","Patients_Seen","Patients_Unavailable","Session_Duration_Min"],
-      ...buildUnitLogRows()
-    ];
-    const unitWS = XLSX.utils.aoa_to_sheet(unitData);
-    unitWS["!cols"] = [14,10,14,20,16,22,22].map(w => ({ wch: w }));
-    XLSX.utils.book_append_sheet(wb, unitWS, "Unit Log");
-
     XLSX.writeFile(wb, `Visit_Log_${today()}.xlsx`);
   }
 
