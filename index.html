@@ -34,31 +34,14 @@
   const day = String(d.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 };
-  // Takes a time (or "right now" if left blank) so every record gets its OWN window
-  const getWindow = (now = new Date()) => {
-    const totalMinutes = now.getHours() * 60 + now.getMinutes();
-    const roundedMinutes = Math.round(totalMinutes / 30) * 30;
-    const h = Math.floor(roundedMinutes / 60) % 24;
-    const m = roundedMinutes % 60;
-    const roundedH = h % 12 || 12;
-    const suffix = h < 12 ? "AM" : "PM";
-    const minDisplay = m === 0 ? "00" : "30";
-    return `${roundedH}:${minDisplay} ${suffix}`;
-  };
-
-  // 2. Exact time of the visit, like "9:59 AM" (exported as Visit_Time).
-  //    The Date column already holds the date. Power BI works out Visit_Window from this.
+  // Exact time of the visit, like "9:59 AM" (exported as Visit_Time).
+  // The Date column already holds the date. Power BI works out Visit_Window and Attempt_Number.
   const stamp = (d = new Date()) => {
     const h = d.getHours();
     return `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
   };
 
-  // 3. Earlier tries for this same room / unit / date / window (retries are normal)
-  const normRoom = r => String(r).toLowerCase().replace(/[^a-z0-9]/g, "").replace(/^0+/, "");
-  const priorAttempts = (room, unit, win) => records.filter(r =>
-    r.date === today() && r.unit === unit && r.visit_window === win && normRoom(r.room) === normRoom(room));
-
-  // 5. ROOM NAMES ----------------------------------------------------
+  // ROOM NAMES ----------------------------------------------------
   // 2 East has two wings. Which wing a bare number belongs to (taken from your logged data).
   // If a room is typed as just a number and isn't listed here, it is saved as typed.
   // To fix or add a room, edit this list, e.g. 12: "B"
@@ -158,7 +141,7 @@
 
   function showUnit() {
     render(`
-      <div class="sub"> ${getWindow()} · ${today()}</div>
+      <div class="sub"> ${stamp()} · ${today()}</div>
       <h1>Which unit are you visiting?</h1>
       ${UNITS.map(u => `<button class="btn btn-blue btn-block" onclick="selectUnit('${u}')">${u}</button>`).join("")}
       ${records.length > 0 ? `<button class="btn btn-green btn-block space-top-sm" onclick="showSummary()">View Session Summary (${records.length} records)</button>` : ""}
@@ -173,7 +156,7 @@
 
   function showRoom() {
     render(`
-      <div class="sub">${currentUnit} · ${getWindow()}</div>
+      <div class="sub">${currentUnit} · ${stamp()}</div>
       <h1>What room are you visiting?</h1>
       <input type="text" id="roomInput" placeholder="Room Number" onkeydown="if(event.key==='Enter')submitRoom()" autofocus />
       <button class="btn btn-blue btn-block space-top" onclick="submitRoom()">Next</button>
@@ -233,20 +216,17 @@
     clearInterval(timerInterval);
     const duration = elapsed;
     const began = new Date(startTime);   // each record gets ITS OWN time
-    const win = getWindow(began);
-    records.push({ date: today(), unit: currentUnit, visit_window: win, visit_time: stamp(began),
-      attempt: priorAttempts(currentRoom, currentUnit, win).length + 1,
+    records.push({ date: today(), unit: currentUnit, visit_time: stamp(began),
       room: currentRoom, available: "Yes", time_display: fmt(duration), time_min: fmtMin(duration) });
     showSaved();
   }
 
   // Patient declined while the visit timer was running: stop the timer, save as "Declined"
-  // (no interaction time). Visit_Time/window use when the visit started.
+  // (no interaction time). Visit_Time uses when the visit started.
   function declineDuringVisit() {
     clearInterval(timerInterval);
-    const began = new Date(startTime), win = getWindow(began);
-    records.push({ date: today(), unit: currentUnit, visit_window: win, visit_time: stamp(began),
-      attempt: priorAttempts(currentRoom, currentUnit, win).length + 1,
+    const began = new Date(startTime);
+    records.push({ date: today(), unit: currentUnit, visit_time: stamp(began),
       room: currentRoom, available: "Declined", time_display: "—", time_min: "" });
     showSaved();
   }
@@ -254,9 +234,8 @@
   // status is "No" (not available) or "Declined" (available, but chose no menu selections).
   // It is saved in the Available column.
   function markUnavailable(status = "No") {
-    const now = new Date(), win = getWindow(now);
-    records.push({ date: today(), unit: currentUnit, visit_window: win, visit_time: stamp(now),
-      attempt: priorAttempts(currentRoom, currentUnit, win).length + 1,
+    const now = new Date();
+    records.push({ date: today(), unit: currentUnit, visit_time: stamp(now),
       room: currentRoom, available: status, time_display: "—", time_min: "" });
     showSaved();
   }
@@ -310,7 +289,7 @@
   function showSummary() {
     render(`
       <h1>Session Summary</h1>
-      <div class="sub">${today()} · ${getWindow()}</div>
+      <div class="sub">${today()} · ${stamp()}</div>
 
       <div class="section-title space-top-xs">All Records</div>
       <div class="table-wrap">
@@ -326,19 +305,18 @@
     `);
   }
 
-  // Export columns (this order matches your master Patient_Log):
-  // Date, Unit, Visit_Time, Room, Available, Interaction_Time_Min, Notes, Reason, Attempt_Number
-  // Reason is left blank on purpose - you fill it in Excel, like before.
-  const PATIENT_HEADERS = ["Date","Unit","Visit_Time","Room","Available","Interaction_Time_Min","Notes","Reason","Attempt_Number"];
+  // Export columns:
+  // Date, Unit, Visit_Time, Room, Available, Interaction_Time_Min, Notes
+  const PATIENT_HEADERS = ["Date","Unit","Visit_Time","Room","Available","Interaction_Time_Min","Notes"];
 
   function buildPatientRows() {
-    return records.map(r => [r.date, r.unit, r.visit_time, r.room, r.available, r.time_min, r.notes || "", "", r.attempt]);
+    return records.map(r => [r.date, r.unit, r.visit_time, r.room, r.available, r.time_min, r.notes || ""]);
   }
 
   function downloadXLSX() {
     const wb = XLSX.utils.book_new();
     const patientWS = XLSX.utils.aoa_to_sheet([PATIENT_HEADERS, ...buildPatientRows()]);
-    patientWS["!cols"] = [14,10,12,8,10,22,30,22,16].map(w => ({ wch: w }));
+    patientWS["!cols"] = [14,10,12,8,10,22,30].map(w => ({ wch: w }));
     XLSX.utils.book_append_sheet(wb, patientWS, "Patient Log");
     XLSX.writeFile(wb, `Visit_Log_${today()}.xlsx`);
   }
