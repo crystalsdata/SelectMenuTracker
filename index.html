@@ -117,14 +117,14 @@
     });
   }
 
-  const unitTimerBars = () => UNITS.map(u => {
+  const unitTimerBars = () => `<div class="unit-timer-row">` + UNITS.map(u => {
     const elapsed = getUnitElapsed(u);
     const isRunning = unitTimers[u].running;
     return `<div class="unit-timer-bar">
       <span class="unit-timer-label">${isRunning ? '<span class="active-dot"></span>' : ''}${u}</span>
       <span class="unit-timer-val" id="unit-timer-${u.replace(/\s+/g,"")}">${fmt(elapsed)}</span>
     </div>`;
-  }).join("");
+  }).join("") + `</div>`;
 
   const render = html => document.getElementById("app").innerHTML = `<div class="page-title">Visit Tracker</div><div class="page-subtitle"> Select Menu </div>` + html;
 
@@ -194,7 +194,6 @@
     elapsed = 0;
     render(`
       <div class="sub">${currentUnit} · Room ${currentRoom}</div>
-      <h1>Visit in progress</h1>
       <div class="timer" id="timerDisplay">00:00</div>
       <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
       <button class="btn btn-red btn-block btn-large" onclick="stopTimer()">Stop &amp; Save</button>
@@ -243,15 +242,13 @@
   const last = records[records.length - 1];
   const isAvail = last.available === "Yes";
   render(`
-    <h1>${isAvail ? "Visit recorded!" : (last.available === "Declined" ? "Marked declined" : "Marked unavailable")}</h1>
     <div class="sub">Room ${last.room} · ${last.unit}</div>
     ${isAvail ? `<div class="saved-time">${last.time_display}</div>` : ""}
     <div class="notes-wrap">
       <span class="notes-label">Notes <span class="notes-optional">(optional)</span></span>
-      <textarea id="noteInput" class="notes-textarea" placeholder="e.g. patient with provider"></textarea>
+      <textarea id="noteInput" class="notes-textarea" placeholder="e.g. Pt with provider"></textarea>
     </div>
     <button class="btn btn-blue btn-block" onclick="saveNoteAndContinue()">Next Room →</button>
-    <div class="records-count">Total records this session: ${records.length}</div>
     <div class="btn-row">
       <button class="btn btn-gray" onclick="saveNoteAndChangeUnit()">Change Unit</button>
       <button class="btn btn-green" onclick="saveNoteAndEndSession()">End Session</button>
