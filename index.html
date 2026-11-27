@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>✨ Select Menu Visit Tracker</title>
-  <link rel="stylesheet" href="styles-Fall.css">
+  <link rel="stylesheet" href="styles-Christmas.css">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 </head>
 <body>
@@ -42,15 +42,14 @@
   };
 
   // ROOM NAMES ----------------------------------------------------
-  // 2 East has two wings. Which wing a bare number belongs to (taken from your logged data).
+  // 2 East has two wings. Which wing a bare number belongs to (taken from logged legacy data).
   // If a room is typed as just a number and isn't listed here, it is saved as typed.
   // To fix or add a room, edit this list, e.g. 12: "B"
   const EAST_WING = { 1:"C", 2:"C", 4:"C", 14:"C", 16:"C",
                       11:"B", 13:"B", 17:"B", 18:"B", 20:"B", 24:"B", 26:"B", 28:"B" };
   const pad2 = n => String(n).padStart(2, "0");
 
-  // Turns whatever you type into ONE standard name per unit, so "1", "01", "a01" and "3a01"
-  // are all the same room:   3 West -> 3A01   2 East -> 2B24 / 2C16   ICU -> 4
+  // Turns whatever you type into a standardized name per unit, so "1", "01", "a01" and "3a01" are all the same room:   3 West -> 3A01   2 East -> 2B24 / 2C16   ICU -> 4
   function cleanRoom(raw, unit) {
     const s = String(raw).toUpperCase().replace(/[\s\-_.]/g, "");
     let m;
